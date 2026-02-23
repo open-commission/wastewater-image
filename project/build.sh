@@ -646,13 +646,10 @@ EOF
 
 	check_config RK_APP_TYPE || return 0
 
-	echo "============Start building app============"
-	echo "TARGET_APP_CONFIG=$RK_APP_DEFCONFIG $RK_APP_DEFCONFIG_FRAGMENT $RK_APP_TYPE"
-	echo "========================================="
+  echo "============Start building app============"
+	# build_meta --export --media_dir $RK_PROJECT_PATH_MEDIA # <--- 注释掉这一行
 
-	build_meta --export --media_dir $RK_PROJECT_PATH_MEDIA # export meta header files
-	#build_meta --export --media_dir $RK_PROJECT_PATH_MEDIA # for rtl8723bs
-	test -d ${SDK_APP_DIR} && make -C ${SDK_APP_DIR}
+	test -d ${SDK_APP_DIR} && make -C ${SDK_APP_DIR} # 这里会跑你改过的那个“架空版”Makefile
 
 	finish_build
 }
@@ -782,10 +779,9 @@ function build_env() {
 }
 
 function build_media() {
+	return 0  # <--- 添加这一行，直接让函数返回，不执行下面的 make
 	echo "============Start building media============"
-
 	make -C ${SDK_MEDIA_DIR}
-
 	finish_build
 }
 
@@ -1380,22 +1376,30 @@ function __PACKAGE_RESOURCES() {
 	_install_dir=$_target_dir/usr
 	_iqfiles_dir=$_install_dir/share/iqfiles
 
-	__COPY_FILES $RK_PROJECT_PATH_SYSDRV/kernel_drv_ko/ $_install_dir/ko
+	# 1. 拷贝内核驱动模块 (KO文件) - 建议保留
+	if [ -d "$RK_PROJECT_PATH_SYSDRV/kernel_drv_ko/" ]; then
+		__COPY_FILES $RK_PROJECT_PATH_SYSDRV/kernel_drv_ko/ $_install_dir/ko
+	fi
 
-	__COPY_FILES $RK_PROJECT_PATH_APP/bin $_install_dir/bin/
-	__COPY_FILES $RK_PROJECT_PATH_APP/lib $_install_dir/lib/
-	__COPY_FILES $RK_PROJECT_PATH_APP/share $_install_dir/share/
-	__COPY_FILES $RK_PROJECT_PATH_APP/usr $_install_dir/
-	__COPY_FILES $RK_PROJECT_PATH_APP/etc $_install_dir/etc/
+	# 2. 拷贝 APP 目录产物 (你的 Rust 程序将来如果放在 app/bin 也会被拷进去)
+	[ -d "$RK_PROJECT_PATH_APP/bin" ]   && __COPY_FILES $RK_PROJECT_PATH_APP/bin $_install_dir/bin/
+	[ -d "$RK_PROJECT_PATH_APP/lib" ]   && __COPY_FILES $RK_PROJECT_PATH_APP/lib $_install_dir/lib/
+	[ -d "$RK_PROJECT_PATH_APP/share" ] && __COPY_FILES $RK_PROJECT_PATH_APP/share $_install_dir/share/
+	[ -d "$RK_PROJECT_PATH_APP/usr" ]   && __COPY_FILES $RK_PROJECT_PATH_APP/usr $_install_dir/
+	[ -d "$RK_PROJECT_PATH_APP/etc" ]   && __COPY_FILES $RK_PROJECT_PATH_APP/etc $_install_dir/etc/
 
-	__COPY_FILES $RK_PROJECT_PATH_MEDIA/bin $_install_dir/bin/
-	__COPY_FILES $RK_PROJECT_PATH_MEDIA/lib $_install_dir/lib/
-	__COPY_FILES $RK_PROJECT_PATH_MEDIA/share $_install_dir/share/
-	__COPY_FILES $RK_PROJECT_PATH_MEDIA/usr $_install_dir/
+	# 3. 尝试拷贝 Media 产物 (加上判断，防止没编译 media 时报错)
+	if [ -d "$RK_PROJECT_PATH_MEDIA" ]; then
+		[ -d "$RK_PROJECT_PATH_MEDIA/bin" ]   && __COPY_FILES $RK_PROJECT_PATH_MEDIA/bin $_install_dir/bin/
+		[ -d "$RK_PROJECT_PATH_MEDIA/lib" ]   && __COPY_FILES $RK_PROJECT_PATH_MEDIA/lib $_install_dir/lib/
+		[ -d "$RK_PROJECT_PATH_MEDIA/share" ] && __COPY_FILES $RK_PROJECT_PATH_MEDIA/share $_install_dir/share/
+		[ -d "$RK_PROJECT_PATH_MEDIA/usr" ]   && __COPY_FILES $RK_PROJECT_PATH_MEDIA/usr $_install_dir/
+	fi
 
+	# 4. AVS 校准文件逻辑 - 纯 Rust 开发一般用不到，加上判断防止报错
 	_avs_calib_install_dir=$_install_dir/share/avs_calib
-	mkdir -p $_avs_calib_install_dir
-	if [ -n "$RK_AVS_CALIB" ]; then
+	if [ -n "$RK_AVS_CALIB" ] && [ -d "$RK_PROJECT_PATH_MEDIA/avs_calib" ]; then
+		mkdir -p $_avs_calib_install_dir
 		IFS=" "
 		for item in $(echo $RK_AVS_CALIB); do
 			_avs_calib_src=$RK_PROJECT_PATH_MEDIA/avs_calib/$item
@@ -1410,32 +1414,28 @@ function __PACKAGE_RESOURCES() {
 		IFS=
 	fi
 
-	if [ -n "$RK_AVS_LUT" ]; then
-		_avs_lut_src=$(find $RK_PROJECT_PATH_MEDIA -name $RK_AVS_LUT)
-		if [ -n "$_avs_lut_src" ]; then
-			_avs_lut_install_dir=$_install_dir/share/middle_lut
-			mkdir -p $_avs_lut_install_dir
-			cp -rfa $_avs_lut_src $_avs_lut_install_dir/
-		fi
-	fi
-
+	# 5. IQ 文件逻辑 - 这是你刚才报错的地方，直接改造成“仅在目录存在时拷贝”
 	mkdir -p $_iqfiles_dir
-	if [ -n "$RK_CAMERA_SENSOR_IQFILES" ]; then
-		IFS=" "
-		for item in $(echo $RK_CAMERA_SENSOR_IQFILES); do
-			if [ -f "$RK_PROJECT_PATH_MEDIA/isp_iqfiles/$item" ]; then
-				cp -rfa $RK_PROJECT_PATH_MEDIA/isp_iqfiles/$item $_iqfiles_dir
-			fi
-		done
-		IFS=
-	else
-		msg_warn "Not found RK_CAMERA_SENSOR_IQFILES on the $(realpath $BOARD_CONFIG), copy all default for emmc, sd-card or nand"
-		if [ "$RK_BOOT_MEDIUM" != "spi_nor" ]; then
-			cp -rfa $RK_PROJECT_PATH_MEDIA/isp_iqfiles/* $_iqfiles_dir
+	if [ -d "$RK_PROJECT_PATH_MEDIA/isp_iqfiles" ]; then
+		if [ -n "$RK_CAMERA_SENSOR_IQFILES" ]; then
+			IFS=" "
+			for item in $(echo $RK_CAMERA_SENSOR_IQFILES); do
+				if [ -f "$RK_PROJECT_PATH_MEDIA/isp_iqfiles/$item" ]; then
+					cp -rfa $RK_PROJECT_PATH_MEDIA/isp_iqfiles/$item $_iqfiles_dir
+				fi
+			done
+			IFS=
+		else
+			msg_warn "Skipping IQ files copy because RK_CAMERA_SENSOR_IQFILES is empty or media not built."
+			# 如果你确定不要摄像头，下面这行 cp 可以直接注释掉
+			# [ "$RK_BOOT_MEDIUM" != "spi_nor" ] && cp -rfa $RK_PROJECT_PATH_MEDIA/isp_iqfiles/* $_iqfiles_dir || true
 		fi
+	else
+		msg_info ">>>> [RUST MODE] No isp_iqfiles directory found, skipping ISP resource packaging."
 	fi
 
-	if [ -n "$RK_CAMERA_SENSOR_CAC_BIN" ]; then
+	# 6. CAC BIN 逻辑 - 同样加上目录存在性检查
+	if [ -n "$RK_CAMERA_SENSOR_CAC_BIN" ] && [ -d "$RK_PROJECT_PATH_MEDIA/isp_iqfiles" ]; then
 		IFS=" "
 		for item in $(echo $RK_CAMERA_SENSOR_CAC_BIN); do
 			if [ -d "$RK_PROJECT_PATH_MEDIA/isp_iqfiles/$item" ]; then

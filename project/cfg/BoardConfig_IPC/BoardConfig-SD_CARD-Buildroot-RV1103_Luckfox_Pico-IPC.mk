@@ -1,117 +1,66 @@
 #!/bin/bash
 
 #################################################
-# 	Board Config
+# 	Board Config (核心基础)
 #################################################
 export LF_ORIGIN_BOARD_CONFIG=BoardConfig-SD_CARD-Buildroot-RV1103_Luckfox_Pico-IPC.mk
-# Target CHIP
 export RK_CHIP=rv1106
 
-# app config
-export RK_APP_TYPE="RKIPC_RV1103"
+# [极致裁剪 1] 彻底禁用原厂 IPC 应用框架，杜绝 OpenSSL 依赖和后台进程
+export RK_APP_TYPE="None"
 
-# Config CMA size in environment
-export RK_BOOTARGS_CMA_SIZE="24M"
+# [极致裁剪 2] 回收摄像头内存：将 CMA 从 24M 压缩到 1M。
+# 这能为你的 Rust 程序多腾出约 23MB 的可用物理内存。
+export RK_BOOTARGS_CMA_SIZE="1M"
 
-# Kernel dts
 export RK_KERNEL_DTS=rv1103g-luckfox-pico.dts
 
 #################################################
-#	BOOT_MEDIUM
+#	BOOT_MEDIUM (存储与分区)
 #################################################
-
-# Target boot medium
 export RK_BOOT_MEDIUM=sd_card
-
-# Uboot defconfig fragment
 export RK_UBOOT_DEFCONFIG_FRAGMENT=rk-emmc.config
 
-# specify post.sh for delete/overlay files
-# export RK_PRE_BUILD_OEM_SCRIPT=rv1103-spi_nor-post.sh
-
-# config partition in environment
-# RK_PARTITION_CMD_IN_ENV format:
-#     <partdef>[,<partdef>]
-#       <partdef> := <size>[@<offset>](part-name)
-# Note:
-#   If the first partition offset is not 0x0, it must be added. Otherwise, it needn't adding.
-export RK_PARTITION_CMD_IN_ENV="32K(env),512K@32K(idblock),512K(uboot),32M(boot),512M(oem),256M(userdata),6G(rootfs)"
-
-# config partition's filesystem type (squashfs is readonly)
-# emmc:    squashfs/ext4
-# nand:    squashfs/ubifs
-# spi nor: squashfs/jffs2
-# RK_PARTITION_FS_TYPE_CFG format:
-#     AAAA:/BBBB/CCCC@ext4
-#         AAAA ----------> partition name
-#         /BBBB/CCCC ----> partition mount point
-#         ext4 ----------> partition filesystem type
-export RK_PARTITION_FS_TYPE_CFG=rootfs@IGNORE@ext4,userdata@/userdata@ext4,oem@/oem@ext4
-
-# config filesystem compress (Just for squashfs or ubifs)
-# squashfs: lz4/lzo/lzma/xz/gzip, default xz
-# ubifs:    lzo/zlib, default lzo
-# export RK_SQUASHFS_COMP=xz
-# export RK_UBIFS_COMP=lzo
+# [极致裁剪 3] 物理重构分区表：
+# 1. 彻底删除巨大的 oem 和 userdata 分区（各省数百MB空间）。
+# 2. 只有引导、内核和 rootfs。
+# 3. "-" 代表 rootfs 自动占满 SD 卡剩余所有空间。
+export RK_PARTITION_CMD_IN_ENV="32K(env),512K@32K(idblock),512K(uboot),32M(boot),160M(rootfs)"
+# [极致裁剪 4] 禁用多余分区的挂载逻辑
+export RK_PARTITION_FS_TYPE_CFG=rootfs@IGNORE@ext4
 
 #################################################
 #	TARGET_ROOTFS
 #################################################
-
-# Target rootfs
 export LF_TARGET_ROOTFS=buildroot
-
-# Buildroot defconfig
 export RK_BUILDROOT_DEFCONFIG=luckfox_pico_defconfig
 
 #################################################
-# 	Defconfig
+# 	Defconfig (交叉编译链)
 #################################################
-
-# Target arch
 export RK_ARCH=arm
-
-# Target Toolchain Cross Compile
 export RK_TOOLCHAIN_CROSS=arm-rockchip830-linux-uclibcgnueabihf
-
-#misc image
 export RK_MISC=wipe_all-misc.img
-
-# Uboot defconfig
 export RK_UBOOT_DEFCONFIG=luckfox_rv1106_uboot_defconfig
 
-# Kernel defconfig
+# 注意：待会儿编译内核前，记得在 menuconfig 关掉 Multimedia Support
 export RK_KERNEL_DEFCONFIG=luckfox_rv1106_linux_defconfig
 
-# Config sensor IQ files
-# RK_CAMERA_SENSOR_IQFILES format:
-#     "iqfile1 iqfile2 iqfile3 ..."
-# ./build.sh media and copy <SDK root dir>/output/out/media_out/isp_iqfiles/$RK_CAMERA_SENSOR_IQFILES
-export RK_CAMERA_SENSOR_IQFILES="sc4336_OT01_40IRC_F16.json sc3336_CMK-OT2119-PC1_30IRC-F16.json"
-#export RK_CAMERA_SENSOR_IQFILES="sc4336_OT01_40IRC_F16.json sc3336_CMK-OT2119-PC1_30IRC-F16.json sc530ai_CMK-OT2115-PC1_30IRC-F16.json"
+# [极致裁剪 5] 彻底关掉摄像头 IQ 文件，省去几百个无用的 json 文件拷贝
+export RK_CAMERA_SENSOR_IQFILES=""
+export RK_CAMERA_SENSOR_CAC_BIN=""
 
-# Config sensor lens CAC calibrattion bin files
-export RK_CAMERA_SENSOR_CAC_BIN="CAC_sc4336_OT01_40IRC_F16"
-#export RK_CAMERA_SENSOR_CAC_BIN="CAC_sc4336_OT01_40IRC_F16 CAC_sc530ai_CMK-OT2115-PC1_30IRC-F16"
-
-# build ipc web backend
-# export RK_APP_IPCWEB_BACKEND=y
-
-# enable install app to oem partition
-export RK_BUILD_APP_TO_OEM_PARTITION=y
-
-# enable rockchip test
-export RK_ENABLE_ROCKCHIP_TEST=y
+# 禁用一切原厂测试
+export RK_BUILD_APP_TO_OEM_PARTITION=n
+export RK_ENABLE_ROCKCHIP_TEST=n
 
 #################################################
-# 	PRE and POST
+# 	PRE and POST (脚本阻断)
 #################################################
 
-# specify pre.sh for delete/overlay files
-export RK_PRE_BUILD_OEM_SCRIPT=luckfox-buildroot-oem-pre.sh
+# [极致裁剪 6] 彻底注释掉预处理脚本，防止它们往镜像里塞东西
+# export RK_PRE_BUILD_OEM_SCRIPT=luckfox-buildroot-oem-pre.sh
+# export RK_PRE_BUILD_USERDATA_SCRIPT=luckfox-userdata-pre.sh
 
-# specify post.sh for delete/overlay files
-export RK_PRE_BUILD_USERDATA_SCRIPT=luckfox-userdata-pre.sh
-
-# declare overlay directory
+# 仅保留基础系统配置
 export RK_POST_OVERLAY="overlay-luckfox-config overlay-luckfox-buildroot-init overlay-luckfox-buildroot-shadow"
